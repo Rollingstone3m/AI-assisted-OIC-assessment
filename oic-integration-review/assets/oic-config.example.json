@@ -1,0 +1,6 @@
+{
+  "environments": {
+    "DEV": {"generation": 3, "base_url": "https://YOUR-OIC-DESIGN-HOST", "instance_name": "YOUR-INSTANCE", "token_url": "https://YOUR-IAM-DOMAIN/oauth2/v1/token", "scope": "YOUR-DEVELOPER-API-SCOPE", "client_id_env": "OIC_DEV_CLIENT_ID", "client_secret_env": "OIC_DEV_CLIENT_SECRET", "atp_connection": "ATP_DEV_REVIEW", "allow_sensitive_streams": false},
+    "PROD": {"generation": 3, "base_url": "https://YOUR-PROD-OIC-DESIGN-HOST", "instance_name": "YOUR-PROD-INSTANCE", "token_url": "https://YOUR-IAM-DOMAIN/oauth2/v1/token", "scope": "YOUR-PROD-DEVELOPER-API-SCOPE", "client_id_env": "OIC_PROD_CLIENT_ID", "client_secret_env": "OIC_PROD_CLIENT_SECRET", "atp_connection": "ATP_PROD_REVIEW", "allow_sensitive_streams": false}
+  }
+}
