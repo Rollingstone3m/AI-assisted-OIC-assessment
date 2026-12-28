@@ -9,7 +9,7 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError): create(t,'../bad')
     def test_archives(self):
         with tempfile.TemporaryDirectory() as t:
-            p=pathlib.Path(t); a=p/'a.iar'
+            p=pathlib.Path(t).resolve(); a=p/'a.iar'
             with zipfile.ZipFile(a,'w') as z: z.writestr('flow/map.xsl','example')
             self.assertEqual((extract(a,p/'out')/'flow/map.xsl').read_text(),'example')
             with zipfile.ZipFile(a,'w') as z: z.writestr('../escape','bad')
