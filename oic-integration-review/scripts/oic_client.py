@@ -19,8 +19,59 @@ def filter_value(v):
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,150}',v or ''): raise ValueError('Invalid filter identifier')
     return v
 
+class CredentialError(ValueError):
+    """Safe diagnostic: never include credential contents."""
+
+
+def resolve_credentials(cfg, config_path=None):
+    names = [cfg['client_id_env'], cfg['client_secret_env']]
+    if any(not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', n) for n in names):
+        raise CredentialError('Invalid credential variable mapping')
+    if config_path is not None:
+        config = pathlib.Path(config_path).absolute()
+        if config.is_symlink() or config.parent.resolve() != config.parent:
+            raise CredentialError('Use a non-symlink project configuration path')
+        env_path = config.parent / '.env'
+        if env_path.is_symlink():
+            raise CredentialError('Project .env must not be a symbolic link')
+        if env_path.exists():
+            if not env_path.is_file():
+                raise CredentialError('Project .env must be a regular file')
+            values = {}
+            try:
+                with env_path.open(encoding='utf-8-sig') as f:
+                    text = f.read(65537)
+                if len(text) > 65536:
+                    raise CredentialError('Project .env exceeds size limit')
+                for line in text.splitlines():
+                    line = line.strip()
+                    if not line or line.startswith('#'):
+                        continue
+                    match = re.fullmatch(r'([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)', line)
+                    if not match:
+                        raise CredentialError('Invalid project .env assignment')
+                    name, value = match.groups()
+                    if name in values:
+                        raise CredentialError('Duplicate project .env variable')
+                    if value.startswith(('"', "'")):
+                        if len(value) < 2 or value[-1] != value[0]:
+                            raise CredentialError('Unclosed project .env quote')
+                        value = value[1:-1]
+                    values[name] = value
+            except (OSError, UnicodeError):
+                raise CredentialError('Cannot read project .env') from None
+            if any(not values.get(n) for n in names):
+                raise CredentialError('Selected environment credentials missing in project .env; OS fallback disabled')
+            return tuple(values[n] for n in names)
+    values = tuple(os.environ.get(n) for n in names)
+    if not all(values):
+        raise CredentialError('Required credential environment variables are missing')
+    return values
+
+
 class Client:
-    def __init__(self,cfg):
+    def __init__(self,cfg,config_path=None):
+        self.config_path=config_path
         self.cfg=cfg; self.base=https_url(cfg['base_url'],True); self.token_url=https_url(cfg['token_url']); self.generation=int(cfg['generation'])
         if self.generation not in (2,3): raise ValueError('Unsupported generation')
         self.opener=urllib.request.build_opener(NoRedirect()); self.token=None
@@ -34,8 +85,7 @@ class Client:
         except urllib.error.URLError: raise RuntimeError('Network/TLS error; check approved endpoint') from None
     def authenticate(self):
         if self.token: return
-        cid=os.environ.get(self.cfg['client_id_env']); secret=os.environ.get(self.cfg['client_secret_env'])
-        if not cid or not secret: raise ValueError('Required credential environment variables are missing')
+        cid, secret = resolve_credentials(self.cfg, self.config_path)
         auth=base64.b64encode((urllib.parse.quote_plus(cid)+':'+urllib.parse.quote_plus(secret)).encode()).decode()
         data=urllib.parse.urlencode({'grant_type':'client_credentials','scope':self.cfg['scope']}).encode()
         raw=self.request(self.token_url,'POST',{'Authorization':'Basic '+auth,'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},data,1024*1024)
@@ -84,13 +134,15 @@ def main():
         cfg=json.loads(pathlib.Path(a.config).read_text())['environments'][a.env]
         out=pathlib.Path(a.out).absolute(); meta=out.with_name(out.name+'.provenance.json')
         if not out.parent.is_dir() or out.parent.resolve()!=out.parent or out.exists() or out.is_symlink() or meta.exists() or meta.is_symlink(): raise ValueError('Use new file in existing non-symlink evidence directory')
-        raw=Client(cfg).retrieve(a.operation,id=a.id,project=a.project,code=a.code,version=a.version,status=a.status,window=a.window,limit=a.limit,offset=a.offset,approved=a.approved)
+        raw=Client(cfg,a.config).retrieve(a.operation,id=a.id,project=a.project,code=a.code,version=a.version,status=a.status,window=a.window,limit=a.limit,offset=a.offset,approved=a.approved)
         def write_private(path,data):
             fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
             with os.fdopen(fd,'wb') as f: f.write(data)
         write_private(out,raw)
         m={'environment':a.env,'generation':cfg['generation'],'operation':a.operation,'id':a.id,'project':a.project,'code':a.code,'version':a.version,'status':a.status,'window':a.window,'limit':a.limit,'offset':a.offset,'utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'sha256':hashlib.sha256(raw).hexdigest(),'bytes':len(raw),'approval_flag':a.approved,'classification':'unreviewed customer evidence; do not read into AI before screening'}
         write_private(meta,json.dumps(m,indent=2).encode()); print('Saved evidence and provenance; screen before model access.')
+    except CredentialError as e:
+        print(str(e),file=sys.stderr); return 1
     except (ValueError,KeyError,RuntimeError,OSError,TypeError):
         # Never print arbitrary exception contents or HTTP bodies (may contain secrets).
         print('Retrieval failed; verify config, credentials, endpoint permissions, output path and response format. Do not bypass controls.',file=sys.stderr); return 1
